@@ -57,7 +57,7 @@ body[data-s=thinking] #core{animation:talk 1.4s ease-in-out infinite}
 .m small{display:block;color:var(--mut);font-size:13px;margin-bottom:2px}
 #row{display:flex;gap:8px;padding:8px 12px 12px;max-width:760px;width:100%;margin:0 auto}
 #in{flex:1;background:var(--bg);color:var(--tx);font:inherit;border:1px solid var(--line);border-radius:8px;padding:10px 12px;min-width:0}
-#mic,#go{border:1px solid var(--ice);background:color-mix(in srgb,var(--ice) 18%,var(--bg));color:var(--tx);font:inherit;border-radius:8px;padding:0 16px;cursor:pointer}
+#mic,#go,#ear{border:1px solid var(--ice);background:color-mix(in srgb,var(--ice) 18%,var(--bg));color:var(--tx);font:inherit;border-radius:8px;padding:0 16px;cursor:pointer}
 :focus-visible{outline:2px solid var(--ice);outline-offset:2px}
 #set{position:fixed;inset:0;background:#000b;display:none;align-items:center;justify-content:center;padding:16px;z-index:5}
 #set.on{display:flex}
@@ -94,6 +94,7 @@ body[data-s=thinking] #core{animation:talk 1.4s ease-in-out infinite}
 <div id="log" aria-live="polite"></div>
 <div id="row">
   <button id="mic" aria-label="Sprechen">Sprechen</button>
+  <button id="ear" aria-pressed="false" title="Aufwachwort Hey Sophie">Zuhören: Aus</button>
   <input id="in" placeholder="Sag etwas zu Sophie …" autocomplete="off">
   <button id="go">Senden</button>
 </div>
@@ -103,10 +104,15 @@ body[data-s=thinking] #core{animation:talk 1.4s ease-in-out infinite}
     <b>Einstellungen</b>
     <div style="color:var(--mut);font-size:14px;margin-top:4px">Schlüssel und Verlauf bleiben nur in diesem Browser gespeichert.</div>
     <label for="uname">Dein Name</label><input id="uname" autocomplete="off">
+    <label for="home">Heimatort für das Wetter (optional)</label><input id="home" autocomplete="off" placeholder="leer = Standort des Geräts">
     <label for="k-claude">Anthropic-Schlüssel (Claude)</label><input id="k-claude" type="password" autocomplete="off">
     <label for="k-gpt">OpenAI-Schlüssel (ChatGPT)</label><input id="k-gpt" type="password" autocomplete="off">
     <label for="k-gemini">Google-Schlüssel (Gemini)</label><input id="k-gemini" type="password" autocomplete="off">
-    <label for="voice">Stimme</label><select id="voice"></select>
+    <label for="k-eleven">ElevenLabs-Schlüssel (optional, schönere Stimme)</label><input id="k-eleven" type="password" autocomplete="off">
+    <label for="voiceid">ElevenLabs-Stimmen-ID (optional)</label><input id="voiceid" autocomplete="off">
+    <label class="chk"><input id="cloudv" type="checkbox" checked> Schönere Stimme automatisch nutzen, wenn ein Schlüssel da ist</label>
+    <label class="chk"><input id="barge" type="checkbox" checked> Mit Stimme unterbrechen (am besten mit Kopfhörern)</label>
+    <label for="voice">Browser-Stimme</label><select id="voice"></select>
     <label class="chk"><input id="auto" type="checkbox" checked> Antworten vorlesen</label>
     <div style="display:flex;gap:8px;margin-top:16px"><button class="gear" id="save" style="flex:1">Speichern</button><button class="gear" id="wipe">Verlauf löschen</button><button class="gear" id="close">Schließen</button></div>
   </div>
@@ -120,6 +126,7 @@ const PERS={jarvis:{n:'J.A.R.V.I.S.',rate:.98,pitch:.9},friday:{n:'F.R.I.D.A.Y.'
 const $=id=>document.getElementById(id);
 const store={get(k){try{return localStorage.getItem(k)||''}catch(e){return ''}},set(k,v){try{localStorage.setItem(k,v)}catch(e){}}};
 const K={claude:store.get('k-claude'),gpt:store.get('k-gpt'),gemini:store.get('k-gemini')};
+K.eleven=store.get('k-eleven');
 let user=store.get('uname')||'T',busy=false,hist=[];
 try{hist=JSON.parse(store.get('hist')||'[]')}catch(e){}
 
@@ -145,7 +152,7 @@ const ASK={
 };
 
 function ring(k,c){$('a-'+k).setAttribute('class','arc '+c)}
-function setS(s,t){document.body.dataset.s=s;$('status').textContent=t||({idle:'Bereit',listening:'Ich höre zu …',thinking:'Ich denke nach …',speaking:'Ich spreche …'})[s]}
+function setS(s,t){document.body.dataset.s=s;$('status').textContent=t||({idle:(typeof wakeOn!=='undefined'&&wakeOn)?'Sag „Hey Sophie“ …':'Bereit',listening:'Ich höre zu …',thinking:'Ich denke nach …',speaking:'Ich spreche …'})[s]}
 function add(cls,t,tag){const d=document.createElement('div');d.className='m '+cls;if(tag){const s=document.createElement('small');s.textContent=tag;d.appendChild(s)}d.appendChild(document.createTextNode(t));$('log').appendChild(d);$('log').scrollTop=1e9}
 
 async function consensus(sys,msgs){
@@ -167,12 +174,136 @@ async function consensus(sys,msgs){
   return{text:out,used:got.length};
 }
 
+function addLink(label,url){const d=document.createElement('div');d.className='m s';const a=document.createElement('a');a.href=url;a.target='_blank';a.rel='noopener noreferrer';a.textContent=label;a.style.color='var(--ice)';d.appendChild(a);$('log').appendChild(d);$('log').scrollTop=1e9}
+/* ===== Fähigkeiten: laufen direkt im Browser, auch ohne KI-Schlüssel ===== */
+const WMO={0:'klarer Himmel',1:'überwiegend klar',2:'teils bewölkt',3:'bedeckt',45:'Nebel',48:'Nebel mit Reif',51:'leichter Nieselregen',53:'Nieselregen',55:'starker Nieselregen',56:'gefrierender Nieselregen',57:'starker gefrierender Nieselregen',61:'leichter Regen',63:'Regen',65:'starker Regen',66:'gefrierender Regen',67:'starker gefrierender Regen',71:'leichter Schneefall',73:'Schneefall',75:'starker Schneefall',77:'Schneegriesel',80:'leichte Regenschauer',81:'Regenschauer',82:'heftige Regenschauer',85:'leichte Schneeschauer',86:'Schneeschauer',95:'Gewitter',96:'Gewitter mit Hagel',99:'Gewitter mit starkem Hagel'};
+const SITES={youtube:'https://www.youtube.com',google:'https://www.google.com',github:'https://github.com',wikipedia:'https://de.wikipedia.org',amazon:'https://www.amazon.de',gmail:'https://mail.google.com',maps:'https://www.google.com/maps','google maps':'https://www.google.com/maps',spotify:'https://open.spotify.com',netflix:'https://www.netflix.com',whatsapp:'https://web.whatsapp.com',chatgpt:'https://chatgpt.com',claude:'https://claude.ai',gemini:'https://gemini.google.com'};
+const NUMW={ein:1,eins:1,erste:1,zwei:2,zweite:2,drei:3,dritte:3,vier:4,vierte:4,fünf:5,fünfte:5,sechs:6,sieben:7,acht:8,neun:9,zehn:10};
+const jget=async u=>{const r=await fetch(u);if(!r.ok)throw new Error('Der Dienst antwortet gerade nicht ('+r.status+')');return r.json()};
+const lsj=(k,d)=>{try{return JSON.parse(store.get(k)||'')||d}catch(e){return d}};
+const tidy=s=>s.replace(/[\s?!.,;:]+$/,'').trim();
+const numIn=l=>{const d=l.match(/\d+/);if(d)return +d[0];for(const w of l.split(/\s+/))if(NUMW[w])return NUMW[w];return 0};
+function openUrl(url,label){
+  const w=window.open(url,'_blank');
+  if(w){try{w.opener=null}catch(e){}return{k:'Öffnen',t:label+' wird geöffnet.'}}
+  return{k:'Öffnen',t:label+' ist bereit. Dein Browser hat das automatische Öffnen blockiert, tippe unten auf den Link.',l:[label+' öffnen',url]};
+}
+async function whereAmI(city){
+  const q=city||store.get('home');
+  if(q){
+    const j=await jget('https://geocoding-api.open-meteo.com/v1/search?name='+encodeURIComponent(q)+'&count=1&language=de&format=json');
+    const p=j.results&&j.results[0];
+    if(!p)throw new Error('Den Ort '+q+' kenne ich nicht.');
+    return{lat:p.latitude,lon:p.longitude,name:p.name};
+  }
+  const pos=await new Promise((ok,no)=>{if(!navigator.geolocation)return no();navigator.geolocation.getCurrentPosition(ok,no,{timeout:8000})}).catch(()=>null);
+  if(!pos)throw new Error('Ich kenne deinen Standort nicht. Trag in den Einstellungen deinen Heimatort ein oder sag zum Beispiel: Wetter in Berlin.');
+  return{lat:pos.coords.latitude,lon:pos.coords.longitude,name:''};
+}
+async function skWetter(city){
+  const w=await whereAmI(city);
+  const j=await jget('https://api.open-meteo.com/v1/forecast?latitude='+w.lat+'&longitude='+w.lon+'&current=temperature_2m,apparent_temperature,weather_code,wind_speed_10m,relative_humidity_2m&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=auto&forecast_days=1');
+  const c=j.current,d=j.daily,r=n=>Math.round(n);
+  return 'Aktuell sind es '+(w.name?'in '+w.name:'bei dir')+' '+r(c.temperature_2m)+' Grad, gefühlt '+r(c.apparent_temperature)+'. '+(WMO[c.weather_code]||'wechselhaft')+', Wind mit '+r(c.wind_speed_10m)+' Kilometern pro Stunde, Luftfeuchtigkeit '+c.relative_humidity_2m+' Prozent. Heute liegen die Temperaturen zwischen '+r(d.temperature_2m_min[0])+' und '+r(d.temperature_2m_max[0])+' Grad, die Regenwahrscheinlichkeit beträgt '+(d.precipitation_probability_max[0]??0)+' Prozent.';
+}
+async function skWiki(q){
+  const s=await jget('https://de.wikipedia.org/w/api.php?action=query&list=search&srsearch='+encodeURIComponent(q)+'&srlimit=1&format=json&origin=*');
+  const hit=s.query&&s.query.search&&s.query.search[0];
+  if(!hit)return 'Dazu habe ich bei Wikipedia nichts gefunden.';
+  const j=await jget('https://de.wikipedia.org/api/rest_v1/page/summary/'+encodeURIComponent(hit.title.replace(/ /g,'_')));
+  const url=j.content_urls&&j.content_urls.desktop&&j.content_urls.desktop.page;
+  const sents=(j.extract||'').match(/[^.!?]+[.!?]+/g)||[j.extract||''];
+  const o={t:'Laut Wikipedia zu '+j.title+': '+sents.slice(0,3).join(' ').trim()};
+  if(url)o.l=['Auf Wikipedia weiterlesen: '+j.title,url];
+  return o;
+}
+async function skNews(){
+  const j=await jget('https://api.rss2json.com/v1/api.json?rss_url='+encodeURIComponent('https://www.tagesschau.de/index~rss2.xml'));
+  const it=(j.items||[]).slice(0,5);
+  if(!it.length)return 'Ich habe gerade keine Schlagzeilen bekommen.';
+  return{t:'Die Schlagzeilen laut Tagesschau: '+it.map((x,i)=>(i+1)+'. '+x.title.replace(/\s+/g,' ').replace(/[.!?]+$/,'')+'.').join(' '),l:['Mehr bei der Tagesschau','https://www.tagesschau.de']};
+}
+
+/* Gibt {k,t,l?} zurück, wenn eine Fähigkeit passt, sonst null (dann antwortet die KI) */
+async function skills(t){
+  const l=t.toLowerCase().replace(/[\s?!.]+$/,'');let m;
+  const TD='to[- ]?do|todo|aufgabenliste|aufgaben',TL='to[- ]?do|todo|aufgabenliste';
+  // Oberfläche per Sprache
+  const COL={rot:'#ff5a6e',blau:'#5ad8ff',grün:'#4dffb0',orange:'#ff9a4d',violett:'#a98bff',lila:'#a98bff',pink:'#ff6bd6',gelb:'#ffe14d',weiß:'#f2fbff',türkis:'#3de6d0'};
+  if((m=l.match(/(?:mach(?:e)? dich|färbe dich|werde|sei|farbe)\s+(rot|blau|grün|orange|violett|lila|pink|gelb|weiß|türkis)/))){document.body.style.setProperty('--ice',COL[m[1]]);store.set('ice',COL[m[1]]);return{k:'Oberfläche',t:'Wie du wünschst, ich leuchte jetzt '+m[1]+'.'}}
+  if(/(normale farben|standardfarben|farbe zurück|wieder normal)/.test(l)){document.body.style.removeProperty('--ice');store.set('ice','');return{k:'Oberfläche',t:'Ich bin wieder in meinen gewohnten Farben.'}}
+  if(/(blende|blend).*(verlauf|chat|nachrichten).*aus|verlauf ausblenden/.test(l)){$('log').style.display='none';return{k:'Oberfläche',t:'Der Verlauf ist ausgeblendet.'}}
+  if(/(zeig|blende).*(verlauf|chat).*(an|ein)?$/.test(l)&&/verlauf|chat/.test(l)&&!/aus/.test(l)){$('log').style.display='';return{k:'Oberfläche',t:'Hier ist der Verlauf wieder.'}}
+  if(/(nur (die )?ringe|nur das hud)/.test(l)){$('log').style.display='none';$('top').style.display='none';return{k:'Oberfläche',t:'Nur noch die Ringe, ganz ohne Ablenkung.'}}
+  if(/(alles anzeigen|normale ansicht|alles wieder)/.test(l)){$('log').style.display='';$('top').style.display='';return{k:'Oberfläche',t:'Alles ist wieder sichtbar.'}}
+  // Merkzettel
+  if((m=t.match(/^(?:bitte\s+)?merk(?:e)?\s+dir(?:\s+bitte)?[,:]?\s*(?:dass\s+|das\s+)?(.+)/i))){const n=lsj('notes',[]),x=tidy(m[1]);n.push(x);store.set('notes',JSON.stringify(n));return{k:'Merkzettel',t:'Gemerkt: '+x+'.'}}
+  if(/vergiss alles|(lösche|leere)\s+(den\s+)?(merkzettel|alle notizen|die notizen)/.test(l)){store.set('notes','[]');return{k:'Merkzettel',t:'Erledigt, der Merkzettel ist leer.'}}
+  if(/gemerkt|merkzettel|meine notizen/.test(l)){const n=lsj('notes',[]);return{k:'Merkzettel',t:n.length?'Das habe ich mir gemerkt: '+n.map((x,i)=>(i+1)+'. '+x+'.').join(' '):'Dein Merkzettel ist leer.'}}
+  // To-do-Liste
+  if(new RegExp('(leere|lösche|räume).*('+TL+')').test(l)){store.set('todos','[]');return{k:'To-do',t:'Deine To-do-Liste ist jetzt leer.'}}
+  if((m=t.match(new RegExp('(?:füge|setze|setz|schreibe|schreib|packe|pack|tue|tu|lege|leg)\\s+(.+?)\\s+(?:auf|zur|zum|zu|in|an)\\s+(?:die |der |meine |meiner |meinen |meinem |mein )?(?:'+TD+')','i')))||(m=t.match(new RegExp('^(?:neue aufgabe|aufgabe hinzufügen|(?:to[- ]?do|todo) hinzufügen|(?:to[- ]?do|todo|aufgabe)\\s*:)[:,]?\\s*(.+)','i'))))
+    {const a=lsj('todos',[]),x=tidy(m[1]);a.push({t:x,d:false});store.set('todos',JSON.stringify(a));return{k:'To-do',t:'Auf die To-do-Liste gesetzt: '+x+'.'}}
+  if(/(erledigt|abhaken|abgehakt|hake|streich|fertig)/.test(l)&&(new RegExp(TL).test(l)||/nummer|nr\.?\s*\d/.test(l))&&numIn(l)){
+    const a=lsj('todos',[]),i=numIn(l)-1;
+    if(!a[i])return{k:'To-do',t:'Eine Aufgabe mit dieser Nummer gibt es nicht.'};
+    a[i].d=true;store.set('todos',JSON.stringify(a));return{k:'To-do',t:'Abgehakt: '+a[i].t+'.'};
+  }
+  if(new RegExp(TL).test(l)){const a=lsj('todos',[]);return{k:'To-do',t:a.length?'Deine To-do-Liste: '+a.map((x,i)=>(i+1)+'. '+x.t+(x.d?' (erledigt)':'')+'.').join(' '):'Deine To-do-Liste ist leer.'}}
+  // Uhrzeit und Datum
+  if(/(wie sp[äa]t|uhrzeit|wie ?viel uhr)/.test(l))return{k:'Uhrzeit',t:'Es ist '+new Date().toLocaleTimeString('de-DE',{hour:'2-digit',minute:'2-digit'})+' Uhr.'};
+  if(/(welcher tag ist|welches datum|welchen tag haben|der wievielte|welcher wochentag)/.test(l))return{k:'Datum',t:'Heute ist '+new Date().toLocaleDateString('de-DE',{weekday:'long',day:'numeric',month:'long',year:'numeric'})+'.'};
+  // Wetter
+  if(/(wetter|regnet es|wie warm ist es|wie kalt ist es|brauche ich einen schirm)/.test(l)){
+    const c=l.match(/(?:^|\s)(?:in|für|bei|von)\s+([a-zäöüß][a-zäöüß\- ]*?)(?:\s+(?:heute|morgen|gerade|jetzt|aktuell))?$/);
+    let city=c?tidy(c[1]):'';if(/^(heute|morgen|jetzt|gerade|aktuell|mich|mir|dir)$/.test(city))city='';
+    return{k:'Wetter',t:await skWetter(city)};
+  }
+  // Nachrichten
+  if(/(nachrichten|schlagzeilen|neuigkeiten)/.test(l)){const r=await skNews();return typeof r==='string'?{k:'Nachrichten',t:r}:{k:'Nachrichten',...r}}
+  // Wikipedia
+  if(/wikipedia/.test(l)){
+    const q=((t.match(/wikipedia\s*(?:über|zu|zum|zur|nach|:)?\s*(.+)/i)||t.match(/(?:über|zu|nach)\s+(.+?)\s+(?:bei|auf|in)\s+(?:der\s+)?wikipedia/i)||t.match(/(?:suche|such|schau|schlag)\s+(.+?)\s+(?:bei|auf|in)\s+(?:der\s+)?wikipedia/i)||[])[1]||'').trim();
+    if(!q||/^(öffnen|öffne|auf)$/i.test(q)){if(/(öffne|öffnen)/.test(l))return openUrl(SITES.wikipedia,'Wikipedia');return{k:'Wikipedia',t:'Was soll ich bei Wikipedia nachschlagen?'}}
+    const r=await skWiki(tidy(q));return typeof r==='string'?{k:'Wikipedia',t:r}:{k:'Wikipedia',...r};
+  }
+  // YouTube
+  if(/youtube/.test(l)){
+    const q=l.replace(/(^|\s)(öffne|öffnen|suche|such|zeig mir|zeige mir|spiele|bitte|nach|auf|bei|in|youtube)(?=\s|$)/g,' ').replace(/\s+/g,' ').trim();
+    return q?openUrl('https://www.youtube.com/results?search_query='+encodeURIComponent(q),'YouTube-Suche nach '+q):openUrl(SITES.youtube,'YouTube');
+  }
+  // Karten
+  if(/(google maps|(^|\s)maps(\s|$)|route nach|navigiere|wo liegt|auf der karte|stadtplan)/.test(l)){
+    const q=l.replace(/(google maps|maps|route nach|navigiere nach|navigiere zu|navigiere|wo liegt|zeig mir|zeige mir|auf der karte|bei google|auf google|öffne|bitte|suche)/g,' ').replace(/\s+/g,' ').trim();
+    return q?openUrl('https://www.google.com/maps/search/?api=1&query='+encodeURIComponent(q),'Karte für '+q):openUrl(SITES.maps,'Google Maps');
+  }
+  // Google-Suche
+  if((m=l.match(/^(?:google|googel|suche bei google(?: nach)?)\s+(.+)/)))return openUrl('https://www.google.com/search?q='+encodeURIComponent(m[1]),'Google-Suche nach '+m[1]);
+  // Webseite öffnen
+  if((m=t.match(/^(?:bitte\s+)?(?:öffne|öffnen|starte|geh(?:e)? auf|geh(?:e)? zu|rufe)\s+(?:mir\s+)?(?:die\s+)?(?:seite\s+|website\s+|webseite\s+)?(.+)/i))){
+    const x=tidy(m[1]).toLowerCase().replace(/\s+punkt\s+/g,'.');
+    if(SITES[x])return openUrl(SITES[x],x.charAt(0).toUpperCase()+x.slice(1));
+    const d=x.replace(/\s+/g,'');
+    if(/^[a-z0-9-]+(\.[a-z0-9-]+)+(\/\S*)?$/.test(d))return openUrl('https://'+d,d);
+  }
+  return null;
+}
+
 async function send(){
   const t=$('in').value.trim();
   if(!t||busy)return;
-  busy=true;$('in').value='';speechSynthesis.cancel();
+  busy=true;$('in').value='';stopSpeaking();
   ['claude','gpt','gemini'].forEach(k=>ring(k,''));
   add('u',t);hist.push({role:'user',content:t});hist=hist.slice(-20);
+  setS('thinking');
+  let sk=null;
+  try{sk=await skills(t)}catch(e){sk={k:'Fähigkeit',t:'Das hat nicht geklappt. '+(e.message==='Failed to fetch'?'Ich erreiche den Dienst gerade nicht, prüfe bitte dein Internet.':e.message)}}
+  if(sk){
+    document.body.dataset.p='friday';
+    hist.push({role:'assistant',content:sk.t});store.set('hist',JSON.stringify(hist));
+    add('s',sk.t,'Fähigkeit: '+sk.k);if(sk.l)addLink(sk.l[0],sk.l[1]);
+    speak(sk.t,'friday');busy=false;return;
+  }
   const av=Object.keys(ASK).filter(k=>K[k]);
   try{
     if(!av.length)throw new Error('Kein Schlüssel hinterlegt. Öffne die Einstellungen.');
@@ -189,24 +320,48 @@ async function send(){
   busy=false;
 }
 
-/* Sprachausgabe */
-let voices=[];
+/* Sprachausgabe: Browser-Stimme, wird mit ElevenLabs- oder OpenAI-Schlüssel automatisch besser */
+let voices=[],speaking=false,speakTok=0,cloudFail=false;
+const player=new Audio();
 function loadVoices(){voices=speechSynthesis.getVoices();const de=voices.filter(v=>v.lang.startsWith('de'));const list=de.length?de:voices;const sel=$('voice');sel.innerHTML='';list.forEach(v=>{const o=document.createElement('option');o.value=v.name;o.textContent=v.name+' ('+v.lang+')';sel.appendChild(o)});const s=store.get('voice');if(s)sel.value=s}
 if('speechSynthesis' in window){loadVoices();speechSynthesis.onvoiceschanged=loadVoices}
+const isSpeaking=()=>speaking||('speechSynthesis' in window&&speechSynthesis.speaking);
+function stopSpeaking(){speakTok++;speaking=false;try{speechSynthesis.cancel()}catch(e){}try{player.pause()}catch(e){}}
+const cloudOn=()=>store.get('cloudv')!=='0'&&!cloudFail&&(K.eleven||K.gpt);
+async function ttsFetch(text,pr){
+  if(K.eleven){const r=await fetch('https://api.elevenlabs.io/v1/text-to-speech/'+(store.get('voiceid')||'21m00Tcm4TlvDq8ikWAM')+'?output_format=mp3_44100_128',{method:'POST',headers:{'xi-api-key':K.eleven,'content-type':'application/json'},body:JSON.stringify({text,model_id:'eleven_multilingual_v2'})});if(!r.ok)throw new Error('ElevenLabs '+r.status);return r.blob()}
+  const r=await fetch('https://api.openai.com/v1/audio/speech',{method:'POST',headers:{'content-type':'application/json',Authorization:'Bearer '+K.gpt},body:JSON.stringify({model:'tts-1',voice:'nova',input:text,speed:pr.rate,response_format:'mp3'})});
+  if(!r.ok)throw new Error('OpenAI-Stimme '+r.status);return r.blob();
+}
+function playBlob(blob){return new Promise((res,rej)=>{const u=URL.createObjectURL(blob);player.src=u;player.onended=()=>{URL.revokeObjectURL(u);res()};player.onerror=()=>rej(new Error('Wiedergabe'));player.play().catch(rej)})}
+function speakBrowser(parts,pr,tok){
+  const v=voices.find(x=>x.name===$('voice').value);
+  parts.forEach((s,i)=>{const u=new SpeechSynthesisUtterance(s.trim());u.lang='de-DE';u.rate=pr.rate;u.pitch=pr.pitch;if(v)u.voice=v;if(i===0)u.onstart=()=>setS('speaking');if(i===parts.length-1)u.onend=()=>{if(!busy&&tok===speakTok)setS('idle')};speechSynthesis.speak(u)});
+}
+async function speakCloud(parts,pr,tok){
+  const chunks=[];for(let i=0;i<parts.length&&chunks.length<10;i+=2)chunks.push(parts.slice(i,i+2).join(' ').trim());
+  const jobs=chunks.map(c=>ttsFetch(c,pr));jobs.forEach(j=>j.catch(()=>{}));
+  speaking=true;let i=0;
+  try{for(;i<jobs.length;i++){const bl=await jobs[i];if(tok!==speakTok)return;if(i===0)setS('speaking');await playBlob(bl);if(tok!==speakTok)return}}
+  catch(e){if(tok!==speakTok)return;cloudFail=true;speaking=false;add('e','Die schönere Stimme hat nicht geklappt ('+e.message+'). Ich nutze wieder die Browser-Stimme.');speakBrowser(parts.slice(i*2),pr,tok);return}
+  speaking=false;if(!busy)setS('idle');
+}
 function speak(t,p){
-  if(!('speechSynthesis' in window)||!$('auto').checked){setS('idle');return}
+  if(!$('auto').checked){setS('idle');return}
+  const pr=PERS[p||'jarvis'],tok=++speakTok;
   const parts=t.replace(/[*#_`]/g,'').match(/[^.!?\n]+[.!?]*/g)||[t];
-  const v=voices.find(x=>x.name===$('voice').value),pr=PERS[p||'jarvis'];
-  parts.forEach((s,i)=>{const u=new SpeechSynthesisUtterance(s.trim());u.lang='de-DE';u.rate=pr.rate;u.pitch=pr.pitch;if(v)u.voice=v;if(i===0)u.onstart=()=>setS('speaking');if(i===parts.length-1)u.onend=()=>{if(!busy)setS('idle')};speechSynthesis.speak(u)});
+  if(cloudOn()){player.playbackRate=1;speakCloud(parts,pr,tok);return}
+  if(!('speechSynthesis' in window)){setS('idle');return}
+  speakBrowser(parts,pr,tok);
 }
 
-/* Spracheingabe */
+/* Einmaliges Sprechen per Taste */
 const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
 let rec=null;
 function listen(){
   if(!SR){add('e','Dieser Browser unterstützt keine Spracheingabe. Nutze Chrome, Edge oder Safari.');return}
   if(rec){rec.stop();return}
-  speechSynthesis.cancel();
+  stopSpeaking();
   rec=new SR();rec.lang='de-DE';rec.interimResults=true;
   rec.onresult=e=>{$('in').value=[...e.results].map(r=>r[0].transcript).join('');if(e.results[e.results.length-1].isFinal)send()};
   rec.onerror=e=>{if(e.error==='not-allowed')add('e','Mikrofon nicht erlaubt. Erlaube den Zugriff in den Browser-Einstellungen.')};
@@ -214,12 +369,57 @@ function listen(){
   rec.start();setS('listening');
 }
 
+/* Dauerhaft zuhören: Aufwachwort „Hey Sophie“ und Unterbrechen per Stimme */
+let wakeOn=false,wrec=null,wrun=false,awaiting=0,vad=null,wdog=null;
+const WAKE=/(?:^|\s)(?:(?:hey|hay|hallo|hi|ok|okay)\s+)?(?:sophie|sofie|sophia|sofia|sophi|sofi|zofie)(?=$|[\s,.!?:])/i;
+function run(text){$('in').value=text;send()}
+function cue(){stopSpeaking();awaiting=Date.now()+8000;setS('listening','Ja?')}
+function wakeStart(){
+  if(!SR){add('e','Dieser Browser unterstützt keine Spracherkennung. Nutze Chrome, Edge oder Safari.');return false}
+  wrec=new SR();wrec.lang='de-DE';wrec.continuous=true;wrec.interimResults=false;
+  wrec.onstart=()=>{wrun=true};
+  wrec.onresult=e=>{for(let i=e.resultIndex;i<e.results.length;i++){
+    if(!e.results[i].isFinal)continue;
+    const tx=e.results[i][0].transcript.trim();
+    if(!tx||busy||isSpeaking())continue;
+    const m=tx.match(WAKE);
+    if(m){const rest=tx.slice(m.index+m[0].length).replace(/^[\s,.:!]+/,'');if(rest.length>2)run(rest);else cue()}
+    else if(Date.now()<awaiting){awaiting=0;run(tx)}
+  }};
+  wrec.onerror=e=>{if(e.error==='not-allowed'||e.error==='service-not-allowed'){listenMode(false);add('e','Mikrofon nicht erlaubt. Erlaube den Zugriff in den Browser-Einstellungen.')}};
+  wrec.onend=()=>{wrun=false};
+  try{wrec.start()}catch(e){}
+  // Notfall-Mechanismus: startet die Erkennung neu, wenn der Browser sie beendet oder drosselt
+  wdog=setInterval(()=>{if(wakeOn&&!wrun){try{wrec.start()}catch(e){}}},2500);
+  return true;
+}
+async function vadStart(){
+  try{
+    const st=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true}});
+    const ac=new(window.AudioContext||window.webkitAudioContext)(),an=ac.createAnalyser();an.fftSize=1024;ac.createMediaStreamSource(st).connect(an);
+    const buf=new Float32Array(an.fftSize);let floor=.01,hot=0;
+    const id=setInterval(()=>{an.getFloatTimeDomainData(buf);let q=0;for(const v of buf)q+=v*v;const r=Math.sqrt(q/buf.length);
+      if(!isSpeaking()){floor=floor*.95+r*.05;hot=0;return}
+      if(r>Math.max(floor*4,.08)){if(++hot>=6){hot=0;cue()}}else hot=0},50);
+    vad={st,ac,id};
+  }catch(e){vad=null}
+}
+function vadStop(){if(!vad)return;clearInterval(vad.id);vad.st.getTracks().forEach(t=>t.stop());try{vad.ac.close()}catch(e){}vad=null}
+function listenMode(on){
+  wakeOn=on;$('ear').setAttribute('aria-pressed',on);$('ear').textContent='Zuhören: '+(on?'An':'Aus');
+  if(on){if(!wakeStart()){wakeOn=false;$('ear').textContent='Zuhören: Aus';return}if(store.get('barge')!=='0')vadStart();setS('idle')}
+  else{clearInterval(wdog);try{wrec&&wrec.abort()}catch(e){}wrec=null;vadStop();awaiting=0;setS('idle')}
+}
+
 /* Bedienung */
-$('go').onclick=send;$('mic').onclick=listen;
+$('go').onclick=send;$('mic').onclick=()=>wakeOn?cue():listen();
+$('ear').onclick=()=>listenMode(!wakeOn);
+$('hud').onclick=()=>{stopSpeaking();if(!busy)setS('idle')};
+document.addEventListener('keydown',e=>{if(e.key==='Escape'){stopSpeaking();if(!busy)setS('idle')}});
 $('in').addEventListener('keydown',e=>{if(e.key==='Enter')send()});
-$('gear').onclick=()=>{['claude','gpt','gemini'].forEach(k=>$('k-'+k).value=K[k]);$('uname').value=user;$('set').classList.add('on')};
+$('gear').onclick=()=>{['claude','gpt','gemini'].forEach(k=>$('k-'+k).value=K[k]);$('uname').value=user;$('home').value=store.get('home');$('k-eleven').value=K.eleven;$('voiceid').value=store.get('voiceid');$('cloudv').checked=store.get('cloudv')!=='0';$('barge').checked=store.get('barge')!=='0';$('set').classList.add('on')};
 $('close').onclick=()=>$('set').classList.remove('on');
-$('save').onclick=()=>{['claude','gpt','gemini'].forEach(k=>{K[k]=$('k-'+k).value.trim();store.set('k-'+k,K[k])});user=$('uname').value.trim()||'T';store.set('uname',user);store.set('voice',$('voice').value);$('set').classList.remove('on')};
+$('save').onclick=()=>{['claude','gpt','gemini'].forEach(k=>{K[k]=$('k-'+k).value.trim();store.set('k-'+k,K[k])});user=$('uname').value.trim()||'T';store.set('uname',user);store.set('home',$('home').value.trim());K.eleven=$('k-eleven').value.trim();store.set('k-eleven',K.eleven);store.set('voiceid',$('voiceid').value.trim());store.set('cloudv',$('cloudv').checked?'1':'0');store.set('barge',$('barge').checked?'1':'0');cloudFail=false;store.set('voice',$('voice').value);$('set').classList.remove('on')};
 $('wipe').onclick=()=>{hist=[];store.set('hist','[]');$('log').textContent='';add('s','Verlauf gelöscht. Wir fangen frisch an.')};
 
 /* Handy: als App installierbar und offlinefähig (Oberfläche) */
@@ -227,10 +427,11 @@ if('serviceWorker' in navigator)window.addEventListener('load',()=>navigator.ser
 // iPhone/Android: Sprachausgabe darf erst nach einer Berührung starten
 document.addEventListener('pointerdown',()=>{try{speechSynthesis.resume()}catch(e){}},{once:true});
 
+if(store.get('ice'))document.body.style.setProperty('--ice',store.get('ice'));
 /* Begrüßung mit Charakter */
 (function(){
   const h=new Date().getHours(),z=h<5?'Noch wach':h<11?'Guten Morgen':h<18?'Guten Tag':'Guten Abend';
-  add('s',hist.length?z+', '+user+'. Schön, dass du wieder da bist. Wo waren wir stehen geblieben?':z+', '+user+'. Ich bin S.O.P.H.I.E. Hinterlege in den Einstellungen mindestens einen Schlüssel, dann kann ich dir zeigen, was ich draufhabe. Welche Rolle ich gerade spiele, entscheide ich selbst.');
+  add('s',hist.length?z+', '+user+'. Schön, dass du wieder da bist. Wo waren wir stehen geblieben?':z+', '+user+'. Ich bin S.O.P.H.I.E. Hinterlege in den Einstellungen mindestens einen Schlüssel, dann kann ich dir zeigen, was ich draufhabe. Welche Rolle ich gerade spiele, entscheide ich selbst. Uhrzeit, Wetter, Wikipedia, Merkzettel, To-do-Liste, Nachrichten und Webseiten öffnen kann ich übrigens auch ohne Schlüssel.');
 })();
 </script>
 </body>
